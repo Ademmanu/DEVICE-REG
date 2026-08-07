@@ -102,7 +102,12 @@ async def _get_device_status() -> str:
             line for line in result.stdout.strip().splitlines()[1:] if line.strip()
         ]
         if not device_lines:
-            return "No emulator currently running."
+            # No device attached yet - if an emulator is currently starting,
+            # show the tail of its log so boot problems are visible live,
+            # not just after a full pipeline timeout.
+            from pipeline import _tail_emulator_log
+            log_tail = await asyncio.to_thread(_tail_emulator_log)
+            return f"No emulator currently running.\nLast emulator log lines:\n{log_tail}"
         return "Device state:\n" + "\n".join(device_lines)
     except Exception as e:
         return f"Device state: unavailable ({e})"

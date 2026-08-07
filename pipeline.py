@@ -47,6 +47,9 @@ class PipelineContext:
 # Individual steps
 # ---------------------------------------------------------------------------
 
+EMULATOR_LOG_PATH = "/tmp/emulator.log"
+
+
 async def step_start_emulator(ctx: PipelineContext) -> StepResult:
     result = await asyncio.to_thread(
         subprocess.run, ["adb", "devices"], capture_output=True, text=True
@@ -55,6 +58,7 @@ async def step_start_emulator(ctx: PipelineContext) -> StepResult:
         return StepResult(True, "Emulator already running.")
 
     logger.info("Starting emulator AVD '%s'...", ctx.avd_name)
+    log_file = open(EMULATOR_LOG_PATH, "w")
     subprocess.Popen(
         [
             "emulator",
@@ -66,10 +70,22 @@ async def step_start_emulator(ctx: PipelineContext) -> StepResult:
             "-accel", "off",   # no KVM available - force software acceleration
             "-no-snapshot",
         ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
     )
     return StepResult(True, "Emulator starting (this will take several minutes without hardware acceleration)...")
+
+
+def _tail_emulator_log(lines: int = 15) -> str:
+    try:
+        with open(EMULATOR_LOG_PATH) as f:
+            content = f.readlines()
+        tail = "".join(content[-lines:]).strip()
+        return tail if tail else "(emulator log is empty)"
+    except FileNotFoundError:
+        return "(no emulator log found)"
+    except Exception as e:
+        return f"(could not read emulator log: {e})"
 
 
 async def step_wait_for_boot(ctx: PipelineContext) -> StepResult:
@@ -80,7 +96,11 @@ async def step_wait_for_boot(ctx: PipelineContext) -> StepResult:
             timeout=ctx.boot_timeout,
         )
     except subprocess.TimeoutExpired:
-        return StepResult(False, "Timed out waiting for device to appear.", continue_pipeline=False)
+        return StepResult(
+            False,
+            f"Timed out waiting for device to appear. Emulator log tail:\n{_tail_emulator_log()}",
+            continue_pipeline=False,
+        )
 
     elapsed, interval = 0, 5
     while elapsed < ctx.boot_timeout:
@@ -94,7 +114,11 @@ async def step_wait_for_boot(ctx: PipelineContext) -> StepResult:
         await asyncio.sleep(interval)
         elapsed += interval
 
-    return StepResult(False, "Timed out waiting for boot to complete.", continue_pipeline=False)
+    return StepResult(
+        False,
+        f"Timed out waiting for boot to complete. Emulator log tail:\n{_tail_emulator_log()}",
+        continue_pipeline=False,
+    )
 
 
 async def step_install_apk(ctx: PipelineContext) -> StepResult:
