@@ -42,7 +42,7 @@ RUN for i in 1 2 3; do \
 
 # --- Python deps ---------------------------------------------------------
 COPY requirements.txt /app/requirements.txt
-RUN pip3 install --no-cache-dir --break-system-packages -r /app/requirements.txt
+RUN pip3 install --no-cache-dir -r /app/requirements.txt
 
 # --- App files -----------------------------------------------------------
 WORKDIR /app
