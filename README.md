@@ -102,6 +102,10 @@ Starting pipeline (4 steps)...
 🎉 All steps complete.
 ```
 
+Message **"Status"** any time to check the bot is alive without touching
+Coolify — it replies with uptime, whether a run is currently in progress,
+whether an emulator is attached via adb, and disk/RAM usage on the VPS.
+
 ## 6. Extending the pipeline later
 
 Every step in `pipeline.py` follows the same shape:

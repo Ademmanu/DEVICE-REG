@@ -20,9 +20,25 @@ RUN mkdir -p ${ANDROID_SDK_ROOT}/cmdline-tools \
     && rm tools.zip \
     && mv cmdline-tools latest
 
-RUN yes | sdkmanager --licenses > /dev/null \
-    && sdkmanager "platform-tools" "emulator" \
-        "system-images;android-34;google_apis_playstore;x86_64"
+RUN yes | sdkmanager --licenses > /dev/null
+
+# Each package is its own layer with retries: if the build fails partway
+# through (e.g. a network blip reaching Google's servers), redeploying only
+# re-downloads the package that actually failed, not everything before it.
+RUN for i in 1 2 3; do \
+        sdkmanager --verbose "platform-tools" && break; \
+        echo "platform-tools install failed, retrying ($i/3)..."; sleep 10; \
+    done
+
+RUN for i in 1 2 3; do \
+        sdkmanager --verbose "emulator" && break; \
+        echo "emulator install failed, retrying ($i/3)..."; sleep 10; \
+    done
+
+RUN for i in 1 2 3; do \
+        sdkmanager --verbose "system-images;android-34;google_apis_playstore;x86_64" && break; \
+        echo "system image install failed, retrying ($i/3)..."; sleep 10; \
+    done
 
 # --- Python deps ---------------------------------------------------------
 COPY requirements.txt /app/requirements.txt

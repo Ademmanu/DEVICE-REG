@@ -10,6 +10,9 @@ Requirements:
 
 import logging
 import os
+import shutil
+import subprocess
+import time
 
 from telegram import Update
 from telegram.ext import Application, MessageHandler, ContextTypes, filters
@@ -31,6 +34,7 @@ APP_ACTIVITY = os.environ.get("APP_ACTIVITY", "")
 BOOT_TIMEOUT_SECONDS = int(os.environ.get("BOOT_TIMEOUT_SECONDS", "600"))
 
 TRIGGER_START = "StartUp"
+TRIGGER_STATUS = "Status"
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -40,6 +44,74 @@ logger = logging.getLogger(__name__)
 
 # Simple in-memory "is a run already in progress" guard - fine for one user.
 run_in_progress = False
+bot_start_time = time.time()
+
+
+def _format_uptime(seconds: float) -> str:
+    seconds = int(seconds)
+    hours, remainder = divmod(seconds, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"{hours}h {minutes}m"
+    if minutes:
+        return f"{minutes}m {secs}s"
+    return f"{secs}s"
+
+
+def _get_resource_summary() -> str:
+    lines = []
+
+    # Disk usage of the root filesystem
+    try:
+        total, used, free = shutil.disk_usage("/")
+        lines.append(
+            f"Disk: {used // (1024**3)}GB used / {total // (1024**3)}GB total "
+            f"({free // (1024**3)}GB free)"
+        )
+    except Exception as e:
+        lines.append(f"Disk: unavailable ({e})")
+
+    # Memory usage from /proc/meminfo (no extra dependency needed)
+    try:
+        meminfo = {}
+        with open("/proc/meminfo") as f:
+            for line in f:
+                key, value = line.split(":")
+                meminfo[key.strip()] = int(value.strip().split()[0])  # kB
+        total_mb = meminfo.get("MemTotal", 0) // 1024
+        available_mb = meminfo.get("MemAvailable", 0) // 1024
+        used_mb = total_mb - available_mb
+        lines.append(f"RAM: {used_mb}MB used / {total_mb}MB total ({available_mb}MB available)")
+    except Exception as e:
+        lines.append(f"RAM: unavailable ({e})")
+
+    return "\n".join(lines)
+
+
+def _get_device_status() -> str:
+    try:
+        result = subprocess.run(["adb", "devices"], capture_output=True, text=True, timeout=10)
+        device_lines = [
+            line for line in result.stdout.strip().splitlines()[1:] if line.strip()
+        ]
+        if not device_lines:
+            return "No emulator currently running."
+        return "Device state:\n" + "\n".join(device_lines)
+    except Exception as e:
+        return f"Device state: unavailable ({e})"
+
+
+async def handle_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    uptime = _format_uptime(time.time() - bot_start_time)
+    run_state = "🔄 A run is in progress" if run_in_progress else "🟢 Idle, ready for StartUp"
+
+    message = (
+        f"Bot uptime: {uptime}\n"
+        f"{run_state}\n\n"
+        f"{_get_device_status()}\n\n"
+        f"{_get_resource_summary()}"
+    )
+    await update.message.reply_text(message)
 
 
 async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -89,8 +161,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     if text == TRIGGER_START:
         await handle_start(update, context)
+    elif text == TRIGGER_STATUS:
+        await handle_status(update, context)
     else:
-        await update.message.reply_text(f'Send "{TRIGGER_START}" to begin.')
+        await update.message.reply_text(f'Send "{TRIGGER_START}" to begin, or "{TRIGGER_STATUS}" to check bot health.')
 
 
 def main() -> None:
