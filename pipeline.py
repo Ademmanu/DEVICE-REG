@@ -1,0 +1,179 @@
+"""
+The pipeline that runs when a user sends "StartUp".
+
+Each step is a small async function with the signature:
+
+    async def step(ctx: PipelineContext) -> StepResult
+
+To add new behavior later (e.g. "configure the app", "run a UI script",
+"take a screenshot", "grant permissions"), just write a new step function
+and append it to PIPELINE at the bottom of this file. Nothing else needs
+to change - the bot loop in bot.py just walks the list and reports each
+step's result back to the user.
+"""
+
+import asyncio
+import logging
+import os
+import subprocess
+from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class StepResult:
+    success: bool
+    message: str
+    # If False, the pipeline stops here and later steps are skipped.
+    continue_pipeline: bool = True
+    # Path to a local file (e.g. a screenshot) that bot.py should send to the user.
+    attachment: str | None = None
+
+
+@dataclass
+class PipelineContext:
+    """Shared state passed to every step. Add fields here as new steps need them."""
+    serial: str            # adb serial, e.g. "emulator-5554"
+    avd_name: str
+    apk_path: str
+    app_package: str
+    app_activity: str
+    boot_timeout: int = 600  # generous default - no KVM means slow boot
+    screenshot_dir: str = "/tmp"
+
+
+# ---------------------------------------------------------------------------
+# Individual steps
+# ---------------------------------------------------------------------------
+
+async def step_start_emulator(ctx: PipelineContext) -> StepResult:
+    result = subprocess.run(["adb", "devices"], capture_output=True, text=True)
+    if ctx.serial in result.stdout:
+        return StepResult(True, "Emulator already running.")
+
+    logger.info("Starting emulator AVD '%s'...", ctx.avd_name)
+    subprocess.Popen(
+        [
+            "emulator",
+            "-avd", ctx.avd_name,
+            "-no-window",
+            "-no-audio",
+            "-no-boot-anim",
+            "-gpu", "swiftshader_indirect",
+            "-accel", "off",   # no KVM available - force software acceleration
+            "-no-snapshot",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return StepResult(True, "Emulator starting (this will take several minutes without hardware acceleration)...")
+
+
+async def step_wait_for_boot(ctx: PipelineContext) -> StepResult:
+    try:
+        subprocess.run(
+            ["adb", "-s", ctx.serial, "wait-for-device"],
+            timeout=ctx.boot_timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return StepResult(False, "Timed out waiting for device to appear.", continue_pipeline=False)
+
+    elapsed, interval = 0, 5
+    while elapsed < ctx.boot_timeout:
+        result = subprocess.run(
+            ["adb", "-s", ctx.serial, "shell", "getprop", "sys.boot_completed"],
+            capture_output=True, text=True,
+        )
+        if result.stdout.strip() == "1":
+            return StepResult(True, "Device finished booting.")
+        await asyncio.sleep(interval)
+        elapsed += interval
+
+    return StepResult(False, "Timed out waiting for boot to complete.", continue_pipeline=False)
+
+
+async def step_install_apk(ctx: PipelineContext) -> StepResult:
+    if not os.path.exists(ctx.apk_path):
+        return StepResult(False, f"APK not found at {ctx.apk_path}", continue_pipeline=False)
+
+    result = subprocess.run(
+        ["adb", "-s", ctx.serial, "install", "-r", ctx.apk_path],
+        capture_output=True, text=True,
+    )
+    output = result.stdout + result.stderr
+    if "Success" in output:
+        return StepResult(True, "APK installed successfully.")
+    return StepResult(False, f"Install failed: {output.strip()}", continue_pipeline=False)
+
+
+async def step_launch_app(ctx: PipelineContext) -> StepResult:
+    if not ctx.app_package or not ctx.app_activity:
+        return StepResult(True, "No package/activity configured, skipping launch.")
+
+    component = f"{ctx.app_package}/{ctx.app_activity}"
+    result = subprocess.run(
+        ["adb", "-s", ctx.serial, "shell", "am", "start", "-n", component],
+        capture_output=True, text=True,
+    )
+    output = result.stdout + result.stderr
+    if "Error" in output:
+        return StepResult(False, f"Launch failed: {output.strip()}")
+    return StepResult(True, "App launched.")
+
+
+async def step_settle(ctx: PipelineContext) -> StepResult:
+    """Give the app a moment to finish rendering before we screenshot it."""
+    await asyncio.sleep(15)
+    return StepResult(True, "App should be settled now.")
+
+
+async def step_screenshot(ctx: PipelineContext) -> StepResult:
+    remote_path = "/sdcard/startup_screenshot.png"
+    local_path = os.path.join(ctx.screenshot_dir, f"screenshot_{ctx.serial}.png")
+
+    capture = subprocess.run(
+        ["adb", "-s", ctx.serial, "shell", "screencap", "-p", remote_path],
+        capture_output=True, text=True,
+    )
+    if capture.returncode != 0:
+        return StepResult(False, f"Screenshot capture failed: {capture.stderr.strip()}")
+
+    pull = subprocess.run(
+        ["adb", "-s", ctx.serial, "pull", remote_path, local_path],
+        capture_output=True, text=True,
+    )
+    if pull.returncode != 0 or not os.path.exists(local_path):
+        return StepResult(False, f"Screenshot pull failed: {pull.stderr.strip()}")
+
+    return StepResult(True, "Screenshot captured.", attachment=local_path)
+
+
+async def step_stop_device(ctx: PipelineContext) -> StepResult:
+    result = subprocess.run(
+        ["adb", "-s", ctx.serial, "emu", "kill"],
+        capture_output=True, text=True,
+    )
+    output = result.stdout + result.stderr
+    # `emu kill` doesn't reliably return a clean exit code across versions,
+    # so just report that we sent the command.
+    return StepResult(True, "Stop command sent to device.")
+
+
+# ---------------------------------------------------------------------------
+# The pipeline itself - add new steps here as the process grows
+# ---------------------------------------------------------------------------
+
+PIPELINE = [
+    ("Start device", step_start_emulator),
+    ("Wait for boot", step_wait_for_boot),
+    ("Install app", step_install_apk),
+    ("Launch app", step_launch_app),
+    ("Settle", step_settle),
+    ("Screenshot", step_screenshot),
+    ("Stop device", step_stop_device),
+    # Future steps go here, e.g.:
+    # ("Grant permissions", step_grant_permissions),
+    # ("Configure app", step_configure_app),
+    # ("Run onboarding script", step_run_onboarding),
+]

@@ -1,0 +1,16 @@
+services:
+  device-bot:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - android-data:/root/.android   # persists the AVD across redeploys
+      - apk-data:/data                 # holds the APK downloaded from GitHub Releases
+    # No ports need to be exposed - the bot uses long-polling to reach Telegram.
+    # The emulator needs more RAM/CPU than typical Coolify defaults; raise limits
+    # in Coolify's resource settings for this service if it gets OOM-killed.
+
+volumes:
+  android-data:
+  apk-data:

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -e
+
+AVD_NAME="${AVD_NAME:-TestDevice}"
+SYSTEM_IMAGE="system-images;android-34;google_apis_playstore;x86_64"
+
+if [ ! -d "/root/.android/avd/${AVD_NAME}.avd" ]; then
+    echo "Creating AVD '${AVD_NAME}'..."
+    echo "no" | avdmanager create avd \
+        -n "${AVD_NAME}" \
+        -k "${SYSTEM_IMAGE}" \
+        -d pixel_3a
+else
+    echo "AVD '${AVD_NAME}' already exists, reusing it."
+fi
+
+# --- Fetch the APK from a GitHub Release asset, if configured ------------
+APK_PATH="${APK_PATH:-/data/app.apk}"
+mkdir -p "$(dirname "$APK_PATH")"
+
+if [ -n "${APK_DOWNLOAD_URL:-}" ]; then
+    echo "Downloading APK from APK_DOWNLOAD_URL..."
+    if [ -n "${GITHUB_TOKEN:-}" ]; then
+        # Needed for private repos, or the GitHub API asset endpoint.
+        curl -fL \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "Accept: application/octet-stream" \
+            -o "$APK_PATH" \
+            "$APK_DOWNLOAD_URL"
+    else
+        curl -fL -o "$APK_PATH" "$APK_DOWNLOAD_URL"
+    fi
+    echo "APK downloaded to ${APK_PATH} ($(du -h "$APK_PATH" | cut -f1))."
+elif [ -f "$APK_PATH" ]; then
+    echo "APK_DOWNLOAD_URL not set, using existing file at ${APK_PATH}."
+else
+    echo "WARNING: no APK_DOWNLOAD_URL set and no file at ${APK_PATH}. Install step will fail until one is provided."
+fi
+
+# Start the adb server once up front so `adb devices` behaves predictably.
+adb start-server
+
+echo "Launching bot..."
+exec python3 /app/bot.py

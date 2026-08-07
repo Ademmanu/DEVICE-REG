@@ -1,0 +1,40 @@
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV ANDROID_SDK_ROOT=/opt/android-sdk
+ENV PATH=$PATH:${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin:${ANDROID_SDK_ROOT}/platform-tools:${ANDROID_SDK_ROOT}/emulator
+
+# --- System deps -------------------------------------------------------
+RUN apt-get update && apt-get install -y \
+        openjdk-17-jre-headless \
+        wget unzip curl python3 python3-pip \
+        libpulse0 libgl1 libxcomposite1 libxcursor1 libxi6 libxtst6 \
+        libnss3 libxrandr2 libasound2 libxdamage1 libxfixes3 \
+    && rm -rf /var/lib/apt/lists/*
+
+# --- Android command-line tools + platform-tools + emulator ------------
+RUN mkdir -p ${ANDROID_SDK_ROOT}/cmdline-tools \
+    && cd ${ANDROID_SDK_ROOT}/cmdline-tools \
+    && wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O tools.zip \
+    && unzip -q tools.zip \
+    && rm tools.zip \
+    && mv cmdline-tools latest
+
+RUN yes | sdkmanager --licenses > /dev/null \
+    && sdkmanager "platform-tools" "emulator" \
+        "system-images;android-34;google_apis_playstore;x86_64"
+
+# --- Python deps ---------------------------------------------------------
+COPY requirements.txt /app/requirements.txt
+RUN pip3 install --no-cache-dir --break-system-packages -r /app/requirements.txt
+
+# --- App files -----------------------------------------------------------
+WORKDIR /app
+COPY bot.py pipeline.py entrypoint.sh /app/
+RUN chmod +x /app/entrypoint.sh
+
+# AVD + adb server state lives here - mount this as a volume so it
+# survives redeploys instead of recreating the AVD every time.
+VOLUME ["/root/.android"]
+
+ENTRYPOINT ["/app/entrypoint.sh"]
