@@ -48,7 +48,9 @@ class PipelineContext:
 # ---------------------------------------------------------------------------
 
 async def step_start_emulator(ctx: PipelineContext) -> StepResult:
-    result = subprocess.run(["adb", "devices"], capture_output=True, text=True)
+    result = await asyncio.to_thread(
+        subprocess.run, ["adb", "devices"], capture_output=True, text=True
+    )
     if ctx.serial in result.stdout:
         return StepResult(True, "Emulator already running.")
 
@@ -72,7 +74,8 @@ async def step_start_emulator(ctx: PipelineContext) -> StepResult:
 
 async def step_wait_for_boot(ctx: PipelineContext) -> StepResult:
     try:
-        subprocess.run(
+        await asyncio.to_thread(
+            subprocess.run,
             ["adb", "-s", ctx.serial, "wait-for-device"],
             timeout=ctx.boot_timeout,
         )
@@ -81,7 +84,8 @@ async def step_wait_for_boot(ctx: PipelineContext) -> StepResult:
 
     elapsed, interval = 0, 5
     while elapsed < ctx.boot_timeout:
-        result = subprocess.run(
+        result = await asyncio.to_thread(
+            subprocess.run,
             ["adb", "-s", ctx.serial, "shell", "getprop", "sys.boot_completed"],
             capture_output=True, text=True,
         )
@@ -97,7 +101,8 @@ async def step_install_apk(ctx: PipelineContext) -> StepResult:
     if not os.path.exists(ctx.apk_path):
         return StepResult(False, f"APK not found at {ctx.apk_path}", continue_pipeline=False)
 
-    result = subprocess.run(
+    result = await asyncio.to_thread(
+        subprocess.run,
         ["adb", "-s", ctx.serial, "install", "-r", ctx.apk_path],
         capture_output=True, text=True,
     )
@@ -112,7 +117,8 @@ async def step_launch_app(ctx: PipelineContext) -> StepResult:
         return StepResult(True, "No package/activity configured, skipping launch.")
 
     component = f"{ctx.app_package}/{ctx.app_activity}"
-    result = subprocess.run(
+    result = await asyncio.to_thread(
+        subprocess.run,
         ["adb", "-s", ctx.serial, "shell", "am", "start", "-n", component],
         capture_output=True, text=True,
     )
@@ -132,14 +138,16 @@ async def step_screenshot(ctx: PipelineContext) -> StepResult:
     remote_path = "/sdcard/startup_screenshot.png"
     local_path = os.path.join(ctx.screenshot_dir, f"screenshot_{ctx.serial}.png")
 
-    capture = subprocess.run(
+    capture = await asyncio.to_thread(
+        subprocess.run,
         ["adb", "-s", ctx.serial, "shell", "screencap", "-p", remote_path],
         capture_output=True, text=True,
     )
     if capture.returncode != 0:
         return StepResult(False, f"Screenshot capture failed: {capture.stderr.strip()}")
 
-    pull = subprocess.run(
+    pull = await asyncio.to_thread(
+        subprocess.run,
         ["adb", "-s", ctx.serial, "pull", remote_path, local_path],
         capture_output=True, text=True,
     )
@@ -150,7 +158,8 @@ async def step_screenshot(ctx: PipelineContext) -> StepResult:
 
 
 async def step_stop_device(ctx: PipelineContext) -> StepResult:
-    result = subprocess.run(
+    result = await asyncio.to_thread(
+        subprocess.run,
         ["adb", "-s", ctx.serial, "emu", "kill"],
         capture_output=True, text=True,
     )

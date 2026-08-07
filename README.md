@@ -92,19 +92,27 @@ long-polling.
 
 ## 5. Test it
 
-Message your bot **"StartUp"**. You should see step-by-step updates:
+Message your bot **/startdev**. You should see step-by-step updates:
 ```
-Starting pipeline (4 steps)...
+Starting pipeline (7 steps)...
 ✅ Start device: Emulator starting...
 ✅ Wait for boot: Device finished booting.
 ✅ Install app: APK installed successfully.
 ✅ Launch app: App launched.
+✅ Settle: App should be settled now.
+✅ Screenshot: Screenshot captured.
+[photo]
+✅ Stop device: Stop command sent to device.
 🎉 All steps complete.
 ```
 
-Message **"Status"** any time to check the bot is alive without touching
-Coolify — it replies with uptime, whether a run is currently in progress,
-whether an emulator is attached via adb, and disk/RAM usage on the VPS.
+Commands:
+- **/start** - what the bot does
+- **/startdev** - runs the full pipeline
+- **/devstatus** - uptime, run state, adb device state, disk/RAM usage.
+  Works even while a pipeline is running, since all the blocking `adb`/
+  emulator calls run in a background thread rather than on the bot's main
+  event loop.
 
 ## 6. Extending the pipeline later
 

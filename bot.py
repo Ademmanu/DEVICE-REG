@@ -1,13 +1,17 @@
 """
 Telegram bot: single device, testing setup.
 
-Sends "StartUp" -> runs the step pipeline (see pipeline.py) against one
-Android emulator, reporting progress after every step.
+Commands:
+    /start        - what this bot does
+    /startdev     - runs the step pipeline (see pipeline.py) against one
+                    Android emulator, reporting progress after every step
+    /devstatus    - bot/device health check, works even mid-pipeline
 
 Requirements:
     pip install python-telegram-bot --break-system-packages
 """
 
+import asyncio
 import logging
 import os
 import shutil
@@ -15,7 +19,7 @@ import subprocess
 import time
 
 from telegram import Update
-from telegram.ext import Application, MessageHandler, ContextTypes, filters
+from telegram.ext import Application, CommandHandler, ContextTypes
 
 from pipeline import PipelineContext, PIPELINE
 
@@ -33,13 +37,14 @@ APP_ACTIVITY = os.environ.get("APP_ACTIVITY", "")
 
 BOOT_TIMEOUT_SECONDS = int(os.environ.get("BOOT_TIMEOUT_SECONDS", "600"))
 
-TRIGGER_START = "StartUp"
-TRIGGER_STATUS = "Status"
-
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO,
 )
+# httpx logs every single Telegram API call (including the getUpdates poll
+# that fires every ~10s), which drowns out everything useful. Quiet it down
+# but keep our own logger, and telegram.ext's higher-level logs, at INFO.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 # Simple in-memory "is a run already in progress" guard - fine for one user.
@@ -88,9 +93,11 @@ def _get_resource_summary() -> str:
     return "\n".join(lines)
 
 
-def _get_device_status() -> str:
+async def _get_device_status() -> str:
     try:
-        result = subprocess.run(["adb", "devices"], capture_output=True, text=True, timeout=10)
+        result = await asyncio.to_thread(
+            subprocess.run, ["adb", "devices"], capture_output=True, text=True, timeout=10
+        )
         device_lines = [
             line for line in result.stdout.strip().splitlines()[1:] if line.strip()
         ]
@@ -101,20 +108,29 @@ def _get_device_status() -> str:
         return f"Device state: unavailable ({e})"
 
 
-async def handle_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def handle_start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.message.reply_text(
+        "This bot provisions an Android test device on demand.\n\n"
+        "/startdev - boot the emulator, install the app, screenshot, then shut it down\n"
+        "/devstatus - check bot/device health, works even while a run is in progress"
+    )
+
+
+async def handle_devstatus(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     uptime = _format_uptime(time.time() - bot_start_time)
-    run_state = "🔄 A run is in progress" if run_in_progress else "🟢 Idle, ready for StartUp"
+    run_state = "🔄 A run is in progress" if run_in_progress else "🟢 Idle, ready for /startdev"
+    device_status = await _get_device_status()
 
     message = (
         f"Bot uptime: {uptime}\n"
         f"{run_state}\n\n"
-        f"{_get_device_status()}\n\n"
+        f"{device_status}\n\n"
         f"{_get_resource_summary()}"
     )
     await update.message.reply_text(message)
 
 
-async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def handle_startdevice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     global run_in_progress
     chat_id = update.effective_chat.id
 
@@ -156,25 +172,16 @@ async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         run_in_progress = False
 
 
-async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    text = (update.message.text or "").strip()
-
-    if text == TRIGGER_START:
-        await handle_start(update, context)
-    elif text == TRIGGER_STATUS:
-        await handle_status(update, context)
-    else:
-        await update.message.reply_text(f'Send "{TRIGGER_START}" to begin, or "{TRIGGER_STATUS}" to check bot health.')
-
-
 def main() -> None:
     if not TELEGRAM_BOT_TOKEN:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN environment variable before running.")
 
     app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    app.add_handler(CommandHandler("start", handle_start_command))
+    app.add_handler(CommandHandler("startdev", handle_startdevice))
+    app.add_handler(CommandHandler("devstatus", handle_devstatus))
 
-    logger.info("Bot running (single-device test mode). Waiting for messages...")
+    logger.info("Bot running (single-device test mode). Waiting for commands...")
     app.run_polling()
 
 
