@@ -5,7 +5,7 @@ ENV ANDROID_SDK_ROOT=/opt/android-sdk
 ENV PATH=$PATH:${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin:${ANDROID_SDK_ROOT}/platform-tools:${ANDROID_SDK_ROOT}/emulator
 
 # --- System deps -------------------------------------------------------
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
         openjdk-17-jre-headless \
         wget unzip curl python3 python3-pip \
         libpulse0 libgl1 libxcomposite1 libxcursor1 libxi6 libxtst6 \
@@ -39,6 +39,12 @@ RUN for i in 1 2 3; do \
         sdkmanager --verbose "system-images;android-34;google_apis_playstore;x86_64" && break; \
         echo "system image install failed, retrying ($i/3)..."; sleep 10; \
     done
+
+# Shrink the image: sdkmanager leaves partial-download/temp cruft behind,
+# and apt leaves cached lists even after the earlier rm - clean anything left.
+RUN rm -rf ${ANDROID_SDK_ROOT}/.temp \
+    && rm -rf /tmp/* /var/tmp/* \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
 # --- Python deps ---------------------------------------------------------
 COPY requirements.txt /app/requirements.txt
