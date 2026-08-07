@@ -96,9 +96,11 @@ async def step_wait_for_boot(ctx: PipelineContext) -> StepResult:
             timeout=ctx.boot_timeout,
         )
     except subprocess.TimeoutExpired:
+        log_tail = _tail_emulator_log()
+        logger.error("Timed out waiting for device to appear. Emulator log tail:\n%s", log_tail)
         return StepResult(
             False,
-            f"Timed out waiting for device to appear. Emulator log tail:\n{_tail_emulator_log()}",
+            f"Timed out waiting for device to appear. Emulator log tail:\n{log_tail}",
             continue_pipeline=False,
         )
 
@@ -114,9 +116,11 @@ async def step_wait_for_boot(ctx: PipelineContext) -> StepResult:
         await asyncio.sleep(interval)
         elapsed += interval
 
+    log_tail = _tail_emulator_log()
+    logger.error("Timed out waiting for boot to complete. Emulator log tail:\n%s", log_tail)
     return StepResult(
         False,
-        f"Timed out waiting for boot to complete. Emulator log tail:\n{_tail_emulator_log()}",
+        f"Timed out waiting for boot to complete. Emulator log tail:\n{log_tail}",
         continue_pipeline=False,
     )
 

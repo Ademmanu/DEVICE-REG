@@ -155,10 +155,13 @@ async def handle_startdevice(update: Update, context: ContextTypes.DEFAULT_TYPE)
         )
 
         await update.message.reply_text(f"Starting pipeline ({len(PIPELINE)} steps)...")
+        logger.info("Pipeline started (%s steps).", len(PIPELINE))
 
         for step_name, step_fn in PIPELINE:
             result = await step_fn(ctx)
             icon = "✅" if result.success else "❌"
+            log_level = logging.INFO if result.success else logging.ERROR
+            logger.log(log_level, "[%s] %s", step_name, result.message)
             await context.bot.send_message(chat_id, f"{icon} {step_name}: {result.message}")
 
             if result.attachment and os.path.exists(result.attachment):
@@ -169,9 +172,11 @@ async def handle_startdevice(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     os.remove(result.attachment)
 
             if not result.continue_pipeline:
+                logger.error("Pipeline stopped early due to failure at step: %s", step_name)
                 await context.bot.send_message(chat_id, "Pipeline stopped due to failure above.")
                 return
 
+        logger.info("Pipeline completed successfully.")
         await context.bot.send_message(chat_id, "🎉 All steps complete.")
     finally:
         run_in_progress = False

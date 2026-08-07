@@ -4,6 +4,16 @@ set -e
 AVD_NAME="${AVD_NAME:-TestDevice}"
 SYSTEM_IMAGE="system-images;android-34;google_apis_playstore;x86_64"
 
+# The emulator's virtual modem tries to resolve ::1 (IPv6 loopback) on
+# startup. Minimal container images often lack this entry in /etc/hosts,
+# which crashes the emulator immediately with:
+#   "Unable to connect character device modem: address resolution failed
+#    for ::1:<port>: Name or service not known"
+if ! grep -q "^::1" /etc/hosts 2>/dev/null; then
+    echo "Adding IPv6 loopback entry to /etc/hosts..."
+    echo "::1 localhost ip6-localhost ip6-loopback" >> /etc/hosts
+fi
+
 if [ ! -d "/root/.android/avd/${AVD_NAME}.avd" ]; then
     echo "Creating AVD '${AVD_NAME}'..."
     echo "no" | avdmanager create avd \
