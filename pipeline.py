@@ -120,38 +120,44 @@ def _tail_emulator_log(lines: int = 15) -> str:
 
 
 async def step_wait_for_boot(ctx: PipelineContext) -> StepResult:
-    try:
-        await asyncio.to_thread(
-            subprocess.run,
-            ["adb", "-s", ctx.serial, "wait-for-device"],
-            timeout=ctx.boot_timeout,
-        )
-    except subprocess.TimeoutExpired:
-        log_tail = _tail_emulator_log()
-        logger.error("Timed out waiting for device to appear. Emulator log tail:\n%s", log_tail)
-        return StepResult(
-            False,
-            f"Timed out waiting for device to appear. Emulator log tail:\n{log_tail}",
-            continue_pipeline=False,
-        )
+    elapsed, interval, last_heartbeat = 0, 5, 0
+    device_appeared = False
 
-    elapsed, interval = 0, 5
     while elapsed < ctx.boot_timeout:
-        result = await asyncio.to_thread(
-            subprocess.run,
-            ["adb", "-s", ctx.serial, "shell", "getprop", "sys.boot_completed"],
-            capture_output=True, text=True,
-        )
-        if result.stdout.strip() == "1":
-            return StepResult(True, "Device finished booting.")
+        if not device_appeared:
+            result = await asyncio.to_thread(
+                subprocess.run, ["adb", "devices"], capture_output=True, text=True,
+            )
+            if ctx.serial in result.stdout:
+                device_appeared = True
+                logger.info("Device %s appeared in adb after %ss.", ctx.serial, elapsed)
+        else:
+            result = await asyncio.to_thread(
+                subprocess.run,
+                ["adb", "-s", ctx.serial, "shell", "getprop", "sys.boot_completed"],
+                capture_output=True, text=True,
+            )
+            if result.stdout.strip() == "1":
+                return StepResult(True, f"Device finished booting after {elapsed}s.")
+
+        # Heartbeat every ~60s so a slow boot is visibly distinct from a
+        # stuck one in the logs, instead of total silence until timeout.
+        if elapsed - last_heartbeat >= 60:
+            logger.info(
+                "Still waiting for boot (%ss elapsed / %ss timeout, device %s)...",
+                elapsed, ctx.boot_timeout, "appeared, waiting for boot_completed" if device_appeared else "not seen by adb yet",
+            )
+            last_heartbeat = elapsed
+
         await asyncio.sleep(interval)
         elapsed += interval
 
     log_tail = _tail_emulator_log()
-    logger.error("Timed out waiting for boot to complete. Emulator log tail:\n%s", log_tail)
+    stage = "device to appear in adb" if not device_appeared else "boot to complete"
+    logger.error("Timed out waiting for %s after %ss. Emulator log tail:\n%s", stage, ctx.boot_timeout, log_tail)
     return StepResult(
         False,
-        f"Timed out waiting for boot to complete. Emulator log tail:\n{log_tail}",
+        f"Timed out waiting for {stage} after {ctx.boot_timeout}s. Emulator log tail:\n{log_tail}",
         continue_pipeline=False,
     )
 
