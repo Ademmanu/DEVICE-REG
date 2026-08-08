@@ -142,10 +142,15 @@ async def step_wait_for_boot(ctx: PipelineContext) -> StepResult:
 
         # Heartbeat every ~60s so a slow boot is visibly distinct from a
         # stuck one in the logs, instead of total silence until timeout.
+        # Load average is included so a slow-but-alive boot can be
+        # correlated with host CPU contention from other services.
         if elapsed - last_heartbeat >= 60:
+            load1, load5, load15 = os.getloadavg()
             logger.info(
-                "Still waiting for boot (%ss elapsed / %ss timeout, device %s)...",
-                elapsed, ctx.boot_timeout, "appeared, waiting for boot_completed" if device_appeared else "not seen by adb yet",
+                "Still waiting for boot (%ss elapsed / %ss timeout, device %s). Host load avg: %.2f, %.2f, %.2f",
+                elapsed, ctx.boot_timeout,
+                "appeared, waiting for boot_completed" if device_appeared else "not seen by adb yet",
+                load1, load5, load15,
             )
             last_heartbeat = elapsed
 

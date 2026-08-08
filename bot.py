@@ -35,7 +35,7 @@ APK_PATH = os.environ.get("APK_PATH", "/data/app.apk")
 APP_PACKAGE = os.environ.get("APP_PACKAGE", "")
 APP_ACTIVITY = os.environ.get("APP_ACTIVITY", "")
 
-BOOT_TIMEOUT_SECONDS = int(os.environ.get("BOOT_TIMEOUT_SECONDS", "1200"))
+BOOT_TIMEOUT_SECONDS = int(os.environ.get("BOOT_TIMEOUT_SECONDS", "1800"))
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
