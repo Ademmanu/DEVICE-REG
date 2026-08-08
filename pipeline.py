@@ -50,12 +50,38 @@ class PipelineContext:
 EMULATOR_LOG_PATH = "/tmp/emulator.log"
 
 
+def _cleanup_stale_emulator_state(avd_name: str) -> None:
+    """
+    A crashed emulator can leave lock files behind in the AVD's data
+    directory, which makes the *next* launch fail with:
+      "Running multiple emulators with the same AVD is an experimental
+       feature. Please use -read-only flag to enable this feature."
+    even though nothing is actually running. Since the AVD directory lives
+    in a persistent volume, this can survive container restarts too.
+    Clear it out before every launch so a past crash never blocks a future run.
+    """
+    subprocess.run(["pkill", "-9", "-f", f"emulator.*-avd {avd_name}"], capture_output=True)
+    subprocess.run(["adb", "kill-server"], capture_output=True)
+
+    avd_dir = os.path.expanduser(f"~/.android/avd/{avd_name}.avd")
+    if os.path.isdir(avd_dir):
+        for fname in os.listdir(avd_dir):
+            if "lock" in fname.lower():
+                try:
+                    os.remove(os.path.join(avd_dir, fname))
+                    logger.info("Removed stale lock file: %s", fname)
+                except OSError as e:
+                    logger.warning("Could not remove lock file %s: %s", fname, e)
+
+
 async def step_start_emulator(ctx: PipelineContext) -> StepResult:
     result = await asyncio.to_thread(
         subprocess.run, ["adb", "devices"], capture_output=True, text=True
     )
     if ctx.serial in result.stdout:
         return StepResult(True, "Emulator already running.")
+
+    await asyncio.to_thread(_cleanup_stale_emulator_state, ctx.avd_name)
 
     logger.info("Starting emulator AVD '%s'...", ctx.avd_name)
     log_file = open(EMULATOR_LOG_PATH, "w")

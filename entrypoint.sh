@@ -24,6 +24,16 @@ else
     echo "AVD '${AVD_NAME}' already exists, reusing it."
 fi
 
+# The AVD directory lives in a persistent volume, so lock files left behind
+# by a crashed emulator from a previous container run can survive restarts
+# and block future launches. Clear them out on every container start too
+# (the bot also does this before each individual run, but this covers the
+# case where locks are already sitting there before the bot even starts).
+AVD_DIR="/root/.android/avd/${AVD_NAME}.avd"
+if [ -d "$AVD_DIR" ]; then
+    find "$AVD_DIR" -iname "*lock*" -exec rm -f {} \;
+fi
+
 # --- Fetch the APK from a GitHub Release asset, if configured ------------
 APK_PATH="${APK_PATH:-/data/app.apk}"
 mkdir -p "$(dirname "$APK_PATH")"
