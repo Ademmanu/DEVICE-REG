@@ -4,13 +4,14 @@ set -e
 AVD_NAME="${AVD_NAME:-TestDevice}"
 SYSTEM_IMAGE="system-images;android-34;google_apis_playstore;x86_64"
 
-# The emulator's virtual modem tries to resolve ::1 (IPv6 loopback) on
-# startup. Minimal container images often lack this entry in /etc/hosts,
-# which crashes the emulator immediately with:
-#   "Unable to connect character device modem: address resolution failed
-#    for ::1:<port>: Name or service not known"
-if ! grep -q "^::1" /etc/hosts 2>/dev/null; then
-    echo "Adding IPv6 loopback entry to /etc/hosts..."
+# The emulator's virtual modem (now disabled - see -feature -ModemSimulator
+# in pipeline.py) previously depended on ::1 resolving to "localhost" in
+# /etc/hosts. Kept as a defensive backup in case anything else needs it.
+# Checks for "localhost" specifically, not just any line starting with ::1 -
+# some Docker network configs already add a bare "::1 ip6-localhost" line,
+# which would silently satisfy a looser check without fixing the real gap.
+if ! grep -qE "^::1\s+.*\blocalhost\b" /etc/hosts 2>/dev/null; then
+    echo "Adding IPv6 loopback localhost entry to /etc/hosts..."
     echo "::1 localhost ip6-localhost ip6-loopback" >> /etc/hosts
 fi
 

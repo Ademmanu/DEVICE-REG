@@ -95,6 +95,11 @@ async def step_start_emulator(ctx: PipelineContext) -> StepResult:
             "-gpu", "swiftshader_indirect",
             "-accel", "off",   # no KVM available - force software acceleration
             "-no-snapshot",
+            # We don't need SMS/GSM telephony emulation for installing and
+            # testing an app, and its virtual modem crashes on some Docker
+            # network configs (fails to resolve ::1 for its internal
+            # socket). Disabling it sidesteps that entirely.
+            "-feature", "-ModemSimulator",
         ],
         stdout=log_file,
         stderr=subprocess.STDOUT,
