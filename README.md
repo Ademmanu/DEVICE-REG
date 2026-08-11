@@ -92,7 +92,7 @@ long-polling.
 
 ## 5. Test it
 
-Message your bot **/startdev**. You should see step-by-step updates:
+Message your bot **/startdvc**. You should see step-by-step updates:
 ```
 Starting pipeline (7 steps)...
 ✅ Start device: Emulator starting...
@@ -108,8 +108,8 @@ Starting pipeline (7 steps)...
 
 Commands:
 - **/start** - what the bot does
-- **/startdev** - runs the full pipeline
-- **/devstatus** - uptime, run state, adb device state, disk/RAM usage.
+- **/startdvc** - runs the full pipeline
+- **/dvcstatus** - uptime, run state, adb device state, disk/RAM usage.
   Works even while a pipeline is running, since all the blocking `adb`/
   emulator calls run in a background thread rather than on the bot's main
   event loop.

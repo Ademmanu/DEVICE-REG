@@ -79,7 +79,23 @@ async def step_start_emulator(ctx: PipelineContext) -> StepResult:
         subprocess.run, ["adb", "devices"], capture_output=True, text=True
     )
     if ctx.serial in result.stdout:
-        return StepResult(True, "Emulator already running.")
+        # A device showing up in `adb devices` doesn't mean it finished
+        # booting - it could be a stale instance from a previous run that
+        # never reached boot_completed (e.g. left running after a timeout).
+        # Reusing that blindly just re-waits on the same stuck process.
+        # Only reuse it if it actually finished booting; otherwise treat it
+        # as stale and restart clean.
+        boot_check = await asyncio.to_thread(
+            subprocess.run,
+            ["adb", "-s", ctx.serial, "shell", "getprop", "sys.boot_completed"],
+            capture_output=True, text=True, timeout=15,
+        )
+        if boot_check.stdout.strip() == "1":
+            return StepResult(True, "Emulator already running and booted.")
+        logger.warning(
+            "Device %s is present but not booted (stale from a previous run) - restarting clean.",
+            ctx.serial,
+        )
 
     await asyncio.to_thread(_cleanup_stale_emulator_state, ctx.avd_name)
 
