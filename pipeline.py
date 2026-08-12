@@ -116,6 +116,12 @@ async def step_start_emulator(ctx: PipelineContext) -> StepResult:
             # network configs (fails to resolve ::1 for its internal
             # socket). Disabling it sidesteps that entirely.
             "-feature", "-ModemSimulator",
+            # Without these, the log only shows QEMU's own wrapper messages,
+            # not what's actually happening inside the guest OS - meaning a
+            # genuine hang and a slow-but-progressing boot look identical
+            # from the outside. These make guest kernel/init progress visible.
+            "-verbose",
+            "-show-kernel",
         ],
         stdout=log_file,
         stderr=subprocess.STDOUT,

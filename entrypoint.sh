@@ -21,6 +21,20 @@ if [ ! -d "/root/.android/avd/${AVD_NAME}.avd" ]; then
         -n "${AVD_NAME}" \
         -k "${SYSTEM_IMAGE}" \
         -d pixel_3a
+
+    # Default RAM/heap from avdmanager is tight for a Playstore image, which
+    # runs Play Services/GMS core alongside the rest of boot. Two back-to-back
+    # runs hung indefinitely at the very start of boot with no further
+    # progress for a full hour each - undersized RAM causing the guest to
+    # thrash/stall is a likely contributor. Bump both explicitly.
+    CONFIG_INI="/root/.android/avd/${AVD_NAME}.avd/config.ini"
+    if [ -f "$CONFIG_INI" ]; then
+        sed -i '/^hw.ramSize/d' "$CONFIG_INI"
+        sed -i '/^vm.heapSize/d' "$CONFIG_INI"
+        echo "hw.ramSize=4096" >> "$CONFIG_INI"
+        echo "vm.heapSize=512" >> "$CONFIG_INI"
+        echo "Set hw.ramSize=4096, vm.heapSize=512 in ${CONFIG_INI}"
+    fi
 else
     echo "AVD '${AVD_NAME}' already exists, reusing it."
 fi
