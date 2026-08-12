@@ -94,9 +94,10 @@ long-polling.
 
 Message your bot **/startdvc**. You should see step-by-step updates:
 ```
-Starting pipeline (7 steps)...
-✅ Start device: Emulator starting...
-✅ Wait for boot: Device finished booting.
+Starting pipeline (8 steps)...
+✅ Start device: Emulator cold-booting (first time only)...
+✅ Wait for boot: Device finished booting after 3842s.
+✅ Save boot snapshot: Snapshot 'boot_ready' saved. Future runs will resume from this instantly.
 ✅ Install app: APK installed successfully.
 ✅ Launch app: App launched.
 ✅ Settle: App should be settled now.
@@ -105,6 +106,25 @@ Starting pipeline (7 steps)...
 ✅ Stop device: Stop command sent to device.
 🎉 All steps complete.
 ```
+
+### Why the first boot is so slow (and why later ones aren't)
+
+The Playstore system image ships with many pre-installed Google apps (Play
+Store, Play Services, Gmail, YouTube, etc.), and Android optimizes
+(dexopts) all of them on the very first cold boot. Without KVM hardware
+acceleration, that alone can take well over an hour - this is expected,
+not a bug.
+
+To avoid paying that cost on every single `/startdvc`, the bot saves an
+emulator snapshot (`boot_ready`) the moment the first boot completes. Every
+run after that resumes from the snapshot instead of cold-booting, which
+should take well under a minute. If you ever need a truly fresh cold boot
+again (e.g. after changing AVD config), use `/resetavd` - it wipes the
+snapshot along with everything else.
+
+Given how long the very first boot can take, set `BOOT_TIMEOUT_SECONDS`
+generously (e.g. `5400`) for that first run, then you can lower it back
+down once the snapshot exists and subsequent boots are fast.
 
 Commands:
 - **/start** - what the bot does

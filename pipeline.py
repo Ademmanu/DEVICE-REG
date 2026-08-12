@@ -74,6 +74,14 @@ def _cleanup_stale_emulator_state(avd_name: str) -> None:
                     logger.warning("Could not remove lock file %s: %s", fname, e)
 
 
+SNAPSHOT_NAME = "boot_ready"
+
+
+def _snapshot_exists(avd_name: str) -> bool:
+    snapshot_dir = os.path.expanduser(f"~/.android/avd/{avd_name}.avd/snapshots/{SNAPSHOT_NAME}")
+    return os.path.isdir(snapshot_dir)
+
+
 async def step_start_emulator(ctx: PipelineContext) -> StepResult:
     result = await asyncio.to_thread(
         subprocess.run, ["adb", "devices"], capture_output=True, text=True
@@ -99,34 +107,53 @@ async def step_start_emulator(ctx: PipelineContext) -> StepResult:
 
     await asyncio.to_thread(_cleanup_stale_emulator_state, ctx.avd_name)
 
-    logger.info("Starting emulator AVD '%s'...", ctx.avd_name)
-    log_file = open(EMULATOR_LOG_PATH, "w")
-    subprocess.Popen(
-        [
-            "emulator",
-            "-avd", ctx.avd_name,
-            "-no-window",
-            "-no-audio",
-            "-no-boot-anim",
-            "-gpu", "swiftshader_indirect",
-            "-accel", "off",   # no KVM available - force software acceleration
-            "-no-snapshot",
-            # We don't need SMS/GSM telephony emulation for installing and
-            # testing an app, and its virtual modem crashes on some Docker
-            # network configs (fails to resolve ::1 for its internal
-            # socket). Disabling it sidesteps that entirely.
-            "-feature", "-ModemSimulator",
-            # Without these, the log only shows QEMU's own wrapper messages,
-            # not what's actually happening inside the guest OS - meaning a
-            # genuine hang and a slow-but-progressing boot look identical
-            # from the outside. These make guest kernel/init progress visible.
-            "-verbose",
-            "-show-kernel",
-        ],
-        stdout=log_file,
-        stderr=subprocess.STDOUT,
+    has_snapshot = await asyncio.to_thread(_snapshot_exists, ctx.avd_name)
+
+    logger.info(
+        "Starting emulator AVD '%s' (%s)...",
+        ctx.avd_name, f"resuming from '{SNAPSHOT_NAME}' snapshot" if has_snapshot else "cold boot",
     )
-    return StepResult(True, "Emulator starting (this will take several minutes without hardware acceleration)...")
+    log_file = open(EMULATOR_LOG_PATH, "w")
+    launch_args = [
+        "emulator",
+        "-avd", ctx.avd_name,
+        "-no-window",
+        "-no-audio",
+        "-no-boot-anim",
+        "-gpu", "swiftshader_indirect",
+        "-accel", "off",   # no KVM available - force software acceleration
+        # We don't need SMS/GSM telephony emulation for installing and
+        # testing an app, and its virtual modem crashes on some Docker
+        # network configs (fails to resolve ::1 for its internal
+        # socket). Disabling it sidesteps that entirely.
+        "-feature", "-ModemSimulator",
+        # Without these, the log only shows QEMU's own wrapper messages,
+        # not what's actually happening inside the guest OS - meaning a
+        # genuine hang and a slow-but-progressing boot look identical
+        # from the outside. These make guest kernel/init progress visible.
+        "-verbose",
+        "-show-kernel",
+    ]
+    if has_snapshot:
+        # Resume from the saved post-boot state instead of cold-booting -
+        # a Playstore image's first boot re-optimizes (dexopt) all its many
+        # bundled Google apps, which can take over an hour without KVM.
+        # Paying that cost once and resuming from a snapshot afterward
+        # avoids paying it again on every single run.
+        launch_args += ["-snapshot", SNAPSHOT_NAME]
+    # No -no-snapshot flag: that disables the snapshot subsystem entirely,
+    # which would prevent both loading and saving one.
+
+    subprocess.Popen(launch_args, stdout=log_file, stderr=subprocess.STDOUT)
+
+    if has_snapshot:
+        return StepResult(True, f"Emulator resuming from saved '{SNAPSHOT_NAME}' snapshot - should be fast.")
+    return StepResult(
+        True,
+        "Emulator cold-booting (first time only). This can take over an hour without hardware "
+        "acceleration since a Playstore image optimizes its bundled Google apps on first boot. "
+        "A snapshot will be saved once it completes, so future runs resume instantly instead.",
+    )
 
 
 def _tail_emulator_log(lines: int = 15) -> str:
@@ -187,6 +214,29 @@ async def step_wait_for_boot(ctx: PipelineContext) -> StepResult:
         f"Timed out waiting for {stage} after {ctx.boot_timeout}s. Emulator log tail:\n{log_tail}",
         continue_pipeline=False,
     )
+
+
+async def step_save_boot_snapshot(ctx: PipelineContext) -> StepResult:
+    """
+    Saves a snapshot right after a successful boot, if one doesn't already
+    exist. This is what makes the expensive cold boot a one-time cost - all
+    future runs load this snapshot instead of re-booting (and re-dexopt-ing
+    a Playstore image's bundled Google apps) from scratch.
+    """
+    if await asyncio.to_thread(_snapshot_exists, ctx.avd_name):
+        return StepResult(True, f"Snapshot '{SNAPSHOT_NAME}' already exists, nothing to save.")
+
+    logger.info("Saving boot snapshot '%s' for future fast starts...", SNAPSHOT_NAME)
+    result = await asyncio.to_thread(
+        subprocess.run,
+        ["adb", "-s", ctx.serial, "emu", "avd", "snapshot", "save", SNAPSHOT_NAME],
+        capture_output=True, text=True, timeout=120,
+    )
+    output = result.stdout + result.stderr
+    if await asyncio.to_thread(_snapshot_exists, ctx.avd_name):
+        return StepResult(True, f"Snapshot '{SNAPSHOT_NAME}' saved. Future runs will resume from this instantly.")
+    logger.warning("Snapshot save may have failed: %s", output.strip())
+    return StepResult(True, f"Snapshot save attempted but unconfirmed: {output.strip()[:200]}")
 
 
 async def step_install_apk(ctx: PipelineContext) -> StepResult:
@@ -268,6 +318,7 @@ async def step_stop_device(ctx: PipelineContext) -> StepResult:
 PIPELINE = [
     ("Start device", step_start_emulator),
     ("Wait for boot", step_wait_for_boot),
+    ("Save boot snapshot", step_save_boot_snapshot),
     ("Install app", step_install_apk),
     ("Launch app", step_launch_app),
     ("Settle", step_settle),
