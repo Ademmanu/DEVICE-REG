@@ -8,6 +8,7 @@ ENV PATH=$PATH:${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin:${ANDROID_SDK_ROOT}/
 RUN apt-get update && apt-get install -y --no-install-recommends \
         openjdk-17-jre-headless \
         wget unzip curl python3 python3-pip \
+        ca-certificates \
         libpulse0 libgl1 libxcomposite1 libxcursor1 libxi6 libxtst6 \
         libnss3 libxrandr2 libasound2 libxdamage1 libxfixes3 \
     && rm -rf /var/lib/apt/lists/*
@@ -25,20 +26,21 @@ RUN yes | sdkmanager --licenses > /dev/null
 # Each package is its own layer with retries: if the build fails partway
 # through (e.g. a network blip reaching Google's servers), redeploying only
 # re-downloads the package that actually failed, not everything before it.
-RUN for i in 1 2 3; do \
-        sdkmanager --verbose "platform-tools" && break; \
+RUN success=false; for i in 1 2 3; do \
+        if sdkmanager --verbose "platform-tools"; then success=true; break; fi; \
         echo "platform-tools install failed, retrying ($i/3)..."; sleep 10; \
-    done
+    done; test "$success" = true
 
-RUN for i in 1 2 3; do \
-        sdkmanager --verbose "emulator" && break; \
+RUN success=false; for i in 1 2 3; do \
+        if sdkmanager --verbose "emulator"; then success=true; break; fi; \
         echo "emulator install failed, retrying ($i/3)..."; sleep 10; \
-    done
+    done; test "$success" = true
 
-RUN for i in 1 2 3; do \
-        sdkmanager --verbose "system-images;android-34;google_apis_playstore;x86_64" && break; \
+ARG ANDROID_SYSTEM_IMAGE="system-images;android-34;google_apis_playstore;x86_64"
+RUN success=false; for i in 1 2 3; do \
+        if sdkmanager --verbose "${ANDROID_SYSTEM_IMAGE}"; then success=true; break; fi; \
         echo "system image install failed, retrying ($i/3)..."; sleep 10; \
-    done
+    done; test "$success" = true
 
 # Shrink the image: sdkmanager leaves partial-download/temp cruft behind,
 # and apt leaves cached lists even after the earlier rm - clean anything left.

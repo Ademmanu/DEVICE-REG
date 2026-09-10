@@ -1,162 +1,160 @@
-# Telegram Device Bot — Single Device Test Setup (Coolify / Contabo)
+# Telegram Android Device Bot — one-device test mode
 
-Send **"StartUp"** in Telegram → bot boots an Android emulator on your VPS and
-installs your APK, reporting progress step by step. Built as a **pipeline**
-(see `pipeline.py`) so you can add more steps later (configure app, run a
-script, take screenshots, etc.) without restructuring anything.
+This service boots one headless Android emulator, installs an APK, optionally
+launches it, captures a screenshot, and shuts the emulator down again.
 
-## ⚠️ No KVM on this VPS
+It supports both:
 
-Your Contabo VPS doesn't have nested virtualization, so the emulator runs in
-**full software emulation**. Expect:
-- Boot time: **5–10+ minutes** per cold start (default timeout is set to 600s —
-  raise `BOOT_TIMEOUT_SECONDS` if it's still timing out)
-- Noticeably slower APK install and app launch than a normal emulator
-- Heavier CPU usage while running — give the container as much CPU as you
-  reasonably can in Coolify's resource settings
+- `/startdvc`
+- a plain `StartUp` message
 
-This is fine for functional testing but won't feel snappy. If this becomes a
-blocker later, revisiting a cloud device API (BrowserStack, Genymotion Cloud)
-removes the speed problem entirely since those run on real accelerated hardware.
+The bot is intentionally single-device. A second request is rejected while
+the first one is running.
 
-## 1. Repo layout
+## What was improved
 
-```
-telegram_device_bot/
-├── bot.py              # Telegram handlers, walks the pipeline
-├── pipeline.py          # The actual step-by-step device logic (extend here)
-├── Dockerfile
-├── entrypoint.sh        # Creates the AVD on first boot, then starts bot.py
-├── docker-compose.yml
-├── requirements.txt
-└── .env.example
-```
+- Detects the actual ADB state (`device`, `offline`, or missing) instead of
+  treating any serial-number match as a healthy device.
+- Stops waiting early if the emulator process exits.
+- Adds timeouts to ADB install, launch, screenshot, and stop operations.
+- Records the emulator PID and terminates only this AVD instead of using a
+  broad `pkill` pattern.
+- Cleans up the emulator after pipeline exceptions as well as normal failures.
+- Sends a boot heartbeat to Telegram approximately every minute.
+- Adds `/dev/shm` capacity in Docker Compose.
+- Makes the AVD RAM, heap, image, GPU, acceleration, snapshot, and timeout
+  settings configurable.
+- Adds an optional Telegram user allowlist.
+- Makes APK downloads retryable and verifies that the resulting file is not
+  empty.
+- Makes failed Android SDK package downloads fail the Docker build instead of
+  silently continuing with a partial image.
 
-## 2. Get a bot token
+## Important hardware limitation
 
-Message **@BotFather** on Telegram → `/newbot` → copy the token.
+If the VPS does not expose `/dev/kvm`, the emulator runs in software
+emulation. The bot automatically chooses:
 
-## 3. Publish your APK as a GitHub Release asset
+- hardware acceleration when `/dev/kvm` exists
+- software acceleration otherwise
 
-Committing a large APK into git bloats the repo and slows every clone/deploy,
-so the container instead downloads it at startup from a GitHub Release.
+The first boot of a Play Store image can take a long time without KVM because
+Android optimizes the bundled Google applications. The `boot_ready` snapshot is
+saved only after the first successful boot. Later runs should resume much
+faster.
 
-1. On GitHub: **Releases → Draft a new release**, tag it (e.g. `v1.0.0`),
-   attach your `.apk` file, publish.
-2. Get the asset's direct download URL:
-   - **Public repo**: right-click the asset link on the release page → copy
-     link. It'll look like:
-     `https://github.com/<owner>/<repo>/releases/download/v1.0.0/app.apk`
-   - **Private repo**: you need the GitHub API asset endpoint plus a token
-     (see below), since the plain download link requires browser auth.
-3. Set `APK_DOWNLOAD_URL` (and `GITHUB_TOKEN` if private) in your Coolify
-   environment variables — see `.env.example`.
+Check the VPS from inside the container or host:
 
-The container re-downloads this URL every time it starts, so publishing a
-new release and redeploying the Coolify service is all it takes to update
-the app being installed — no repo changes needed.
-
-### Private repos
-
-Generate a GitHub token (classic, `repo` scope, or a fine-grained token with
-read access to that repo). Use the **API asset URL** instead of the plain
-download link, since private release assets require an `Authorization`
-header to fetch:
-
-```
-APK_DOWNLOAD_URL=https://api.github.com/repos/<owner>/<repo>/releases/assets/<asset_id>
-GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxx
+```bash
+ls -l /dev/kvm
+emulator -accel-check
+docker stats
+free -h
+df -h
 ```
 
-You can find the numeric `asset_id` by calling
-`https://api.github.com/repos/<owner>/<repo>/releases` and looking at the
-`assets[].id` field for your file.
+If the application does not need the Play Store itself, use the lighter
+`google_apis` image instead of `google_apis_playstore`. The Docker image must
+be rebuilt with the same image selected in the Dockerfile build argument, and
+the `SYSTEM_IMAGE` environment variable must match it.
 
-## 4. Deploy on Coolify
+## Configuration
 
-1. Push this folder to a git repo Coolify can access.
-2. In Coolify: **New Resource → Docker Compose** (or Dockerfile-based app),
-   point it at this repo.
-3. Set environment variables under the service's **Environment Variables**
-   tab (copy from `.env.example` — don't commit a real `.env` with your bot
-   token to git).
-4. **Resources**: bump CPU/RAM limits for this service — the default small
-   Coolify allocation will make an already-slow emulator much worse, or get
-   OOM-killed outright. Aim for at least 2-4 GB RAM / 2 vCPUs dedicated to it.
-5. Deploy. First boot will take longest since it also creates the AVD.
-6. Check the container logs in Coolify — `entrypoint.sh` and `bot.py` log
-   each step, which is the fastest way to see where it's stuck if boot hangs.
+Copy `.env.example` to `.env` for local Compose use. In Coolify, add the same
+values as service environment variables.
 
-No inbound port needs to be exposed — the bot reaches Telegram via outbound
-long-polling.
+Required:
 
-## 5. Test it
-
-Message your bot **/startdvc**. You should see step-by-step updates:
-```
-Starting pipeline (8 steps)...
-✅ Start device: Emulator cold-booting (first time only)...
-✅ Wait for boot: Device finished booting after 3842s.
-✅ Save boot snapshot: Snapshot 'boot_ready' saved. Future runs will resume from this instantly.
-✅ Install app: APK installed successfully.
-✅ Launch app: App launched.
-✅ Settle: App should be settled now.
-✅ Screenshot: Screenshot captured.
-[photo]
-✅ Stop device: Stop command sent to device.
-🎉 All steps complete.
+```text
+TELEGRAM_BOT_TOKEN=...
+APK_DOWNLOAD_URL=https://github.com/<owner>/<repo>/releases/download/<tag>/<file>.apk
 ```
 
-### Why the first boot is so slow (and why later ones aren't)
+Useful settings:
 
-The Playstore system image ships with many pre-installed Google apps (Play
-Store, Play Services, Gmail, YouTube, etc.), and Android optimizes
-(dexopts) all of them on the very first cold boot. Without KVM hardware
-acceleration, that alone can take well over an hour - this is expected,
-not a bug.
-
-To avoid paying that cost on every single `/startdvc`, the bot saves an
-emulator snapshot (`boot_ready`) the moment the first boot completes. Every
-run after that resumes from the snapshot instead of cold-booting, which
-should take well under a minute. If you ever need a truly fresh cold boot
-again (e.g. after changing AVD config), use `/resetavd` - it wipes the
-snapshot along with everything else.
-
-Given how long the very first boot can take, set `BOOT_TIMEOUT_SECONDS`
-generously (e.g. `5400`) for that first run, then you can lower it back
-down once the snapshot exists and subsequent boots are fast.
-
-Commands:
-- **/start** - what the bot does
-- **/startdvc** - runs the full pipeline
-- **/dvcstatus** - uptime, run state, adb device state, disk/RAM usage.
-  Works even while a pipeline is running, since all the blocking `adb`/
-  emulator calls run in a background thread rather than on the bot's main
-  event loop.
-
-## 6. Extending the pipeline later
-
-Every step in `pipeline.py` follows the same shape:
-
-```python
-async def step_my_new_thing(ctx: PipelineContext) -> StepResult:
-    # ctx.serial, ctx.avd_name, ctx.apk_path, etc. are available
-    ...
-    return StepResult(success=True, message="Did the thing.")
+```text
+AVD_NAME=TestDevice
+EMULATOR_SERIAL=emulator-5554
+SYSTEM_IMAGE=system-images;android-34;google_apis_playstore;x86_64
+AVD_DEVICE=pixel_3a
+AVD_RAM_MB=4096
+VM_HEAP_MB=512
+EMULATOR_ACCEL=auto
+EMULATOR_GPU=swiftshader_indirect
+USE_SNAPSHOT=true
+BOOT_TIMEOUT_SECONDS=1800
+ADB_TIMEOUT_SECONDS=120
 ```
 
-Add it to the `PIPELINE` list at the bottom of `pipeline.py` and it
-automatically runs in order, with progress reported to the user - no changes
-needed in `bot.py`. This is the extension point for whatever "StartUp" should
-grow into next.
+For a private GitHub Release asset, set `GITHUB_TOKEN` and use the GitHub API
+asset URL as described in `.env.example`. Do not commit the token.
 
-## Known limitations of this test setup
+Restrict the bot before exposing it beyond private testing:
 
-- **Single device, single user**: `run_in_progress` is a simple in-memory
-  guard against overlapping runs. Not safe for concurrent users — that's
-  fine for now, but the pool-based design from earlier in this conversation
-  is what to bring back when you're ready to scale past one user.
-- **No auth**: anyone who messages the bot can trigger it.
-- **State lost on restart**: if the bot process restarts mid-pipeline, that
-  run is simply gone (no resume). Fine for testing; worth addressing before
-  production.
+```text
+ALLOWED_TELEGRAM_USER_IDS=123456789,987654321
+```
+
+When that setting is empty, every Telegram user who finds the bot can run,
+stop, or reset the device.
+
+## Deploying with Docker Compose
+
+```bash
+cp .env.example .env
+# edit .env
+docker compose build
+docker compose up -d
+docker compose logs -f device-bot
+```
+
+No inbound port is required because the bot uses Telegram long polling.
+
+The two named volumes persist the AVD and APK:
+
+- `android-data` → `/root/.android`
+- `apk-data` → `/data`
+
+Do not delete `android-data` unless a complete cold rebuild is intended.
+
+## Commands
+
+- `/start` — display available commands.
+- `/startdvc` or `StartUp` — run the full pipeline.
+- `/dvcstatus` — show run state, ADB state, emulator PID, log tail, disk, RAM,
+  and whether KVM is visible.
+- `/stopdvc` — request cancellation and stop the emulator.
+- `/resetavd` — delete the AVD. Restart the service afterward so
+  `entrypoint.sh` recreates it.
+
+If boot fails, run `/dvcstatus` while it is waiting. The response includes the
+last emulator log lines and the ADB state. The service also writes the complete
+emulator log to `/tmp/emulator.log` inside the container.
+
+## Pipeline steps
+
+The default sequence is:
+
+1. Start device.
+2. Wait for verified boot completion.
+3. Save or reuse the `boot_ready` snapshot.
+4. Install the APK.
+5. Launch the configured activity, if `APP_PACKAGE` and `APP_ACTIVITY` are set.
+6. Let the app settle for 15 seconds.
+7. Capture and send a screenshot.
+8. Stop and clean up the emulator.
+
+To add a new operation, create another async step in `pipeline.py` and append
+it to `PIPELINE`.
+
+## Current scope and limits
+
+This is reliable one-device test mode, not a multi-user service. State is
+in-memory and is lost when the bot restarts. The AVD is shared by every
+request, so it must not be used for concurrent users or for tests that require
+private persistent data.
+
+For multiple users, keep this bot as a coordinator and add a queue plus
+isolated workers. Each worker should own one emulator and one AVD. Scale those
+workers across KVM-enabled machines rather than putting many software
+emulators on this VPS.

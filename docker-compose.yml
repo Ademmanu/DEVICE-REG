@@ -1,12 +1,22 @@
 services:
   device-bot:
-    build: .
+    # Keep the image installed during build aligned with SYSTEM_IMAGE.
+    # Change SYSTEM_IMAGE in .env and rebuild the service.
+    build:
+      context: .
+      args:
+        ANDROID_SYSTEM_IMAGE: ${SYSTEM_IMAGE:-system-images;android-34;google_apis_playstore;x86_64}
     restart: unless-stopped
     env_file:
       - .env
     volumes:
       - android-data:/root/.android   # persists the AVD across redeploys
       - apk-data:/data                 # holds the APK downloaded from GitHub Releases
+    # Docker's default 64 MB /dev/shm can make Chromium/Android components
+    # fail or stall during boot. Give the single emulator a useful shared
+    # memory area.
+    shm_size: "2gb"
+    stop_grace_period: 30s
     # No ports need to be exposed - the bot uses long-polling to reach Telegram.
     # The emulator needs more RAM/CPU than typical Coolify defaults; raise limits
     # in Coolify's resource settings for this service if it gets OOM-killed.

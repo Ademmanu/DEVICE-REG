@@ -2,7 +2,10 @@
 set -e
 
 AVD_NAME="${AVD_NAME:-TestDevice}"
-SYSTEM_IMAGE="system-images;android-34;google_apis_playstore;x86_64"
+SYSTEM_IMAGE="${SYSTEM_IMAGE:-system-images;android-34;google_apis_playstore;x86_64}"
+AVD_DEVICE="${AVD_DEVICE:-pixel_3a}"
+AVD_RAM_MB="${AVD_RAM_MB:-4096}"
+VM_HEAP_MB="${VM_HEAP_MB:-512}"
 
 # The emulator's virtual modem (now disabled - see -feature -ModemSimulator
 # in pipeline.py) previously depended on ::1 resolving to "localhost" in
@@ -11,8 +14,12 @@ SYSTEM_IMAGE="system-images;android-34;google_apis_playstore;x86_64"
 # some Docker network configs already add a bare "::1 ip6-localhost" line,
 # which would silently satisfy a looser check without fixing the real gap.
 if ! grep -qE "^::1\s+.*\blocalhost\b" /etc/hosts 2>/dev/null; then
-    echo "Adding IPv6 loopback localhost entry to /etc/hosts..."
-    echo "::1 localhost ip6-localhost ip6-loopback" >> /etc/hosts
+    if [ -w /etc/hosts ]; then
+        echo "Adding IPv6 loopback localhost entry to /etc/hosts..."
+        echo "::1 localhost ip6-localhost ip6-loopback" >> /etc/hosts
+    else
+        echo "WARNING: /etc/hosts is not writable; continuing without the IPv6 localhost entry."
+    fi
 fi
 
 if [ ! -d "/root/.android/avd/${AVD_NAME}.avd" ]; then
@@ -20,7 +27,7 @@ if [ ! -d "/root/.android/avd/${AVD_NAME}.avd" ]; then
     echo "no" | avdmanager create avd \
         -n "${AVD_NAME}" \
         -k "${SYSTEM_IMAGE}" \
-        -d pixel_3a
+        -d "${AVD_DEVICE}"
 
     # Default RAM/heap from avdmanager is tight for a Playstore image, which
     # runs Play Services/GMS core alongside the rest of boot. Two back-to-back
@@ -31,9 +38,9 @@ if [ ! -d "/root/.android/avd/${AVD_NAME}.avd" ]; then
     if [ -f "$CONFIG_INI" ]; then
         sed -i '/^hw.ramSize/d' "$CONFIG_INI"
         sed -i '/^vm.heapSize/d' "$CONFIG_INI"
-        echo "hw.ramSize=4096" >> "$CONFIG_INI"
-        echo "vm.heapSize=512" >> "$CONFIG_INI"
-        echo "Set hw.ramSize=4096, vm.heapSize=512 in ${CONFIG_INI}"
+        echo "hw.ramSize=${AVD_RAM_MB}" >> "$CONFIG_INI"
+        echo "vm.heapSize=${VM_HEAP_MB}" >> "$CONFIG_INI"
+        echo "Set hw.ramSize=${AVD_RAM_MB}, vm.heapSize=${VM_HEAP_MB} in ${CONFIG_INI}"
     fi
 else
     echo "AVD '${AVD_NAME}' already exists, reusing it."
@@ -57,14 +64,18 @@ if [ -n "${APK_DOWNLOAD_URL:-}" ]; then
     echo "Downloading APK from APK_DOWNLOAD_URL..."
     if [ -n "${GITHUB_TOKEN:-}" ]; then
         # Needed for private repos, or the GitHub API asset endpoint.
-        curl -fL \
+        curl --fail --location --show-error --retry 3 --retry-delay 5 \
+            --connect-timeout 15 --max-time 900 \
             -H "Authorization: Bearer ${GITHUB_TOKEN}" \
             -H "Accept: application/octet-stream" \
             -o "$APK_PATH" \
             "$APK_DOWNLOAD_URL"
     else
-        curl -fL -o "$APK_PATH" "$APK_DOWNLOAD_URL"
+        curl --fail --location --show-error --retry 3 --retry-delay 5 \
+            --connect-timeout 15 --max-time 900 \
+            -o "$APK_PATH" "$APK_DOWNLOAD_URL"
     fi
+    test -s "$APK_PATH"
     echo "APK downloaded to ${APK_PATH} ($(du -h "$APK_PATH" | cut -f1))."
 elif [ -f "$APK_PATH" ]; then
     echo "APK_DOWNLOAD_URL not set, using existing file at ${APK_PATH}."
